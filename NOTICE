@@ -1,0 +1,10 @@
+SwiftCrypto - Fast and Portable Cryptography Extension Library
+https://github.com/yuIlariy/swiftcrypto
+Copyright (C) 2026-present yuIlariy <https://github.com/yuIlariy> and SwiftCrypto contributors
+Derived from WarpCrypto by Riajul <https://github.com/rjriajul> and WarpCrypto contributors
+Originally based on TgCrypto by Dan <https://github.com/delivrance>
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Under section 4 of that license, every fork, copy or modified version
+must keep this NOTICE file with the credit above.

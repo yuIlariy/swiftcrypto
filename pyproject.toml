@@ -1,0 +1,54 @@
+[build-system]
+requires = ["maturin>=1.14,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "swiftcrypto"
+version = "1.0.0"
+description = "Fast and Portable Cryptography Extension Library (Rust)"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [{ name = "yuIlariy" }]
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Rust",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+    "Programming Language :: Python :: Free Threading :: 3 - Stable",
+    "Topic :: Security",
+    "Topic :: Security :: Cryptography",
+    "Topic :: Internet",
+    "Topic :: Communications",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+keywords = [
+    "crypto", "cryptography", "encryption", "mtproto",
+    "rust", "extension", "library", "aes", "swiftcrypto",
+]
+
+[project.urls]
+Homepage = "https://github.com/yuIlariy/swiftcrypto"
+Source = "https://github.com/yuIlariy/swiftcrypto"
+Tracker = "https://github.com/yuIlariy/swiftcrypto/issues"
+
+[tool.maturin]
+features = ["python"]
+strip = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

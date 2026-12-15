@@ -1,0 +1,80 @@
+name: PyPI Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish (for example, v1.0.0)
+        required: true
+        type: string
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Run Rust tests
+        run: cargo test --release
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install maturin
+        run: pip install maturin
+
+      - name: Build and test the Python extension
+        run: |
+          maturin develop --release
+          python -m pip install pytest
+          python -m pytest tests/ -q
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: swiftcrypto
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install maturin
+        run: pip install maturin
+
+      - name: Build package
+        run: maturin build --release --out dist
+
+      # pypa/gh-action-pypi-publish is required for PEP 740 provenance: with
+      # id-token: write (set at the top of this file) it exchanges the GitHub
+      # OIDC token for a PyPI trusted-publishing token AND uploads a Sigstore
+      # attestation bundle, so PyPI shows "Provenance" instead of "No
+      # provenance found".
+      - name: Publish to PyPI (OIDC trusted publishing + PEP 740 provenance)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+      - name: Create GitHub release with dist assets
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
