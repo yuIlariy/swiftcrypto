@@ -35,8 +35,8 @@ jobs:
 
       - name: Build and test the Python extension
         run: |
-          maturin develop --release
-          python -m pip install pytest
+          maturin build --release --out dist-test
+          pip install dist-test/*.whl pytest
           python -m pytest tests/ -q
 
   publish:
