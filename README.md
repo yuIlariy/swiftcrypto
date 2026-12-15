@@ -79,16 +79,6 @@ packed = swiftcrypto.pack_message(msg_id, seq_no, body, salt, session_id, auth_k
 msg_id, seq_no, length, body, total_len = swiftcrypto.unpack_message(packed, session_id, auth_key, auth_key_id)
 ```
 
-## Use with vekgram
-
-[vekgram](https://github.com/yuIlariy/vekgram) can use SwiftCrypto as its cryptography backend:
-
-```bash
-pip install "vekgram[swift]"
-```
-
-When `swiftcrypto` is installed, vekgram uses it automatically and falls back to its default backend otherwise.
-
 ## Running the tests
 
 ```bash
@@ -96,6 +86,10 @@ cargo test
 maturin develop --release
 python -m pytest tests/ -q
 ```
+
+## Credits
+
+SwiftCrypto is derived from [WarpCrypto](https://github.com/rjriajul/WarpCrypto) by Riajul and WarpCrypto contributors, which is originally based on [TgCrypto](https://github.com/delivrance/tgcrypto) by Dan. See [NOTICE](NOTICE).
 
 ## License
 
