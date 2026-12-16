@@ -38,6 +38,7 @@ AES uses the CPU's AES instructions when they are there (AES-NI on x86, the ARMv
 - **Hardware AES** (AES-NI on x86, ARMv8 AES on ARM) via the `aes` crate's runtime CPU feature detection (`cpufeatures`)
 - **Block-based CTR** — processes 16-byte blocks with `chunks_exact_mut`, not byte-by-byte, and encrypts keystream in parallel blocks
 - **Batch CTR** — `ctr256_encrypt_batch` / `ctr256_decrypt_batch` process many buffers in one call with a single key expansion
+- **Batch IGE** — `ige256_encrypt_batch` / `ige256_decrypt_batch` encrypt a whole batch of independent messages with one key expansion, pipelining them through the CPU's parallel AES units; output is identical to per-message calls
 - **Proper state propagation** — IV and state bytearrays are mutated in-place, matching the reference implementations exactly
 - **GIL released** for large buffers, so many clients can encrypt concurrently
 - **Memory safe** — safe Rust except two small `unsafe` blocks that zero AES key schedules
@@ -77,6 +78,15 @@ data = swiftcrypto.ctr256_encrypt(data, key, iv, state)
 # MTProto 2.0 message packing (KDF + AES-IGE + msg_key in one call)
 packed = swiftcrypto.pack_message(msg_id, seq_no, body, salt, session_id, auth_key, auth_key_id)
 msg_id, seq_no, length, body, total_len = swiftcrypto.unpack_message(packed, session_id, auth_key, auth_key_id)
+
+# Batch IGE: many independent messages in one flat buffer, one key expansion,
+# pipelined through parallel AES units (identical to per-message calls)
+import struct
+sizes = [64, 128, 64]
+flat = os.urandom(sum(sizes))  # the messages, concatenated
+out = swiftcrypto.ige256_encrypt_batch(
+    flat, bytearray(b"".join(struct.pack("<I", s) for s in sizes)), key, iv
+)
 ```
 
 ## Running the tests

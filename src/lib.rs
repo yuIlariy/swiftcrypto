@@ -157,6 +157,126 @@ fn ige256_decrypt_slice(data: &mut [u8], cipher: &Wiped<Aes256Dec>, iv: &[u8]) {
     cipher.decrypt_with_backend(IgeDecrypt { data, iv });
 }
 
+/// Shared driver for batch IGE: chains (consecutive slices of `flat`) are independent,
+/// so each group of up to `ParBlocksSize` chains advances block-index by block-index
+/// through `encrypt/decrypt_par_blocks_inplace`, pipelining them through the CPU's
+/// parallel AES units. The key schedule is expanded once for the whole batch.
+fn ige256_batch_offsets(sizes: &[usize]) -> (Vec<usize>, usize) {
+    let mut offsets = Vec::with_capacity(sizes.len() + 1);
+    offsets.push(0usize);
+    let mut total = 0usize;
+    for &s in sizes {
+        total += s;
+        offsets.push(total);
+    }
+    (offsets, total)
+}
+
+struct IgeBatchEnc<'a> {
+    flat: &'a mut [u8],
+    offsets: &'a [usize],
+    sizes: &'a [usize],
+    iv: &'a [u8],
+}
+
+impl BlockSizeUser for IgeBatchEnc<'_> {
+    type BlockSize = U16;
+}
+
+impl BlockCipherEncClosure for IgeBatchEnc<'_> {
+    fn call<B: BlockCipherEncBackend<BlockSize = U16>>(self, backend: &B) {
+        let wide_n = B::ParBlocksSize::USIZE;
+        let iv1_0 = word_at(self.iv, 0);
+        let iv2_0 = word_at(self.iv, 16);
+        let n = self.sizes.len();
+        let mut g = 0;
+        while g < n {
+            let end = (g + wide_n).min(n);
+            // chains in this group that still have a block j left to process
+            let mut active: Vec<usize> = (0..end - g).filter(|&c| self.sizes[g + c] > 0).collect();
+            let mut iv1 = vec![iv1_0; end - g];
+            let mut iv2 = vec![iv2_0; end - g];
+            let mut j = 0usize;
+            while !active.is_empty() {
+                let mut par: ParBlocks<B> = Default::default();
+                for (slot, &c) in active.iter().enumerate() {
+                    let at = self.offsets[g + c] + j * 16;
+                    let plain = u128::from_ne_bytes(self.flat[at..at + 16].try_into().unwrap());
+                    par[slot] = AesBlock::from((plain ^ iv1[c]).to_ne_bytes());
+                }
+                backend.encrypt_par_blocks_inplace(&mut par);
+                let mut still = Vec::with_capacity(active.len());
+                for (slot, &c) in active.iter().enumerate() {
+                    let at = self.offsets[g + c] + j * 16;
+                    let plain = u128::from_ne_bytes(self.flat[at..at + 16].try_into().unwrap());
+                    let out = u128::from_ne_bytes(par[slot].into()) ^ iv2[c];
+                    self.flat[at..at + 16].copy_from_slice(&out.to_ne_bytes());
+                    iv1[c] = out;
+                    iv2[c] = plain;
+                    if (j + 1) * 16 < self.sizes[g + c] {
+                        still.push(c);
+                    }
+                }
+                active = still;
+                j += 1;
+            }
+            g = end;
+        }
+    }
+}
+
+struct IgeBatchDec<'a> {
+    flat: &'a mut [u8],
+    offsets: &'a [usize],
+    sizes: &'a [usize],
+    iv: &'a [u8],
+}
+
+impl BlockSizeUser for IgeBatchDec<'_> {
+    type BlockSize = U16;
+}
+
+impl BlockCipherDecClosure for IgeBatchDec<'_> {
+    fn call<B: BlockCipherDecBackend<BlockSize = U16>>(self, backend: &B) {
+        let wide_n = B::ParBlocksSize::USIZE;
+        let iv1_0 = word_at(self.iv, 16);
+        let iv2_0 = word_at(self.iv, 0);
+        let n = self.sizes.len();
+        let mut g = 0;
+        while g < n {
+            let end = (g + wide_n).min(n);
+            let mut active: Vec<usize> = (0..end - g).filter(|&c| self.sizes[g + c] > 0).collect();
+            let mut iv1 = vec![iv1_0; end - g];
+            let mut iv2 = vec![iv2_0; end - g];
+            let mut j = 0usize;
+            while !active.is_empty() {
+                let mut par: ParBlocks<B> = Default::default();
+                for (slot, &c) in active.iter().enumerate() {
+                    let at = self.offsets[g + c] + j * 16;
+                    let ct = u128::from_ne_bytes(self.flat[at..at + 16].try_into().unwrap());
+                    par[slot] = AesBlock::from((ct ^ iv1[c]).to_ne_bytes());
+                }
+                backend.decrypt_par_blocks_inplace(&mut par);
+                let mut still = Vec::with_capacity(active.len());
+                for (slot, &c) in active.iter().enumerate() {
+                    let at = self.offsets[g + c] + j * 16;
+                    let ct = u128::from_ne_bytes(self.flat[at..at + 16].try_into().unwrap());
+                    let out = u128::from_ne_bytes(par[slot].into()) ^ iv2[c];
+                    self.flat[at..at + 16].copy_from_slice(&out.to_ne_bytes());
+                    iv1[c] = out;
+                    iv2[c] = ct;
+                    if (j + 1) * 16 < self.sizes[g + c] {
+                        still.push(c);
+                    }
+                }
+                active = still;
+                j += 1;
+            }
+            g = end;
+        }
+    }
+}
+
 const KDF_A_LO: usize = 0;
 const KDF_A_HI: usize = 36;
 const KDF_B_LO: usize = 40;
@@ -401,6 +521,8 @@ fn unpack_open(dec: &mut [u8], msg_key: &[u8; 16], auth_key: &[u8; 256], session
 pub enum Error {
     /// IGE input length is not a multiple of 16 bytes.
     NotBlockAligned,
+    /// Batch sizes do not sum to the flat buffer length.
+    BatchSizeMismatch,
     /// Packed message is shorter than its 24-byte outer header.
     TooShort,
     AuthKeyIdMismatch,
@@ -417,6 +539,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Error::NotBlockAligned => "data length must be a multiple of 16 bytes",
+            Error::BatchSizeMismatch => "batch sizes must sum to the data length",
             Error::TooShort => "packed data too short",
             Error::AuthKeyIdMismatch => "auth_key_id mismatch",
             Error::MsgKeyMismatch => "msg_key mismatch",
@@ -446,6 +569,43 @@ pub fn ige256_decrypt(data: &mut [u8], key: &[u8; 32], iv: &[u8; 32]) -> Result<
         return Err(Error::NotBlockAligned);
     }
     ige256_decrypt_slice(data, &Wiped::new(key), iv);
+    Ok(())
+}
+
+/// Batch AES-256-IGE encrypt: `flat` holds the messages back to back and `sizes` lists
+/// their lengths (each must be a multiple of 16, and they must sum to `flat.len()`).
+///
+/// One key expansion for the whole batch; independent messages are pipelined through
+/// the CPU's parallel AES units, so a batch of many messages is faster than calling
+/// [`ige256_encrypt`] once per message. Output is identical to per-message calls.
+pub fn ige256_encrypt_batch(flat: &mut [u8], sizes: &[usize], key: &[u8; 32], iv: &[u8; 32]) -> Result<(), Error> {
+    for &s in sizes {
+        if s % 16 != 0 {
+            return Err(Error::NotBlockAligned);
+        }
+    }
+    let (offsets, total) = ige256_batch_offsets(sizes);
+    if total != flat.len() {
+        return Err(Error::BatchSizeMismatch);
+    }
+    let cipher = Wiped::<Aes256Enc>::new(key);
+    cipher.encrypt_with_backend(IgeBatchEnc { flat, offsets: &offsets, sizes, iv });
+    Ok(())
+}
+
+/// Batch AES-256-IGE decrypt; see [`ige256_encrypt_batch`].
+pub fn ige256_decrypt_batch(flat: &mut [u8], sizes: &[usize], key: &[u8; 32], iv: &[u8; 32]) -> Result<(), Error> {
+    for &s in sizes {
+        if s % 16 != 0 {
+            return Err(Error::NotBlockAligned);
+        }
+    }
+    let (offsets, total) = ige256_batch_offsets(sizes);
+    if total != flat.len() {
+        return Err(Error::BatchSizeMismatch);
+    }
+    let cipher = Wiped::<Aes256Dec>::new(key);
+    cipher.decrypt_with_backend(IgeBatchDec { flat, offsets: &offsets, sizes, iv });
     Ok(())
 }
 

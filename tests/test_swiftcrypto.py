@@ -264,3 +264,36 @@ class TestUnpackMessage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestIGE256Batch(unittest.TestCase):
+    def test_batch_matches_per_message(self):
+        import struct
+        key = os.urandom(32)
+        iv = os.urandom(32)
+        for sizes in ([16] * 8, [16, 32, 48, 64, 16, 128, 16, 256], [1024] * 16, [16], [0, 0, 64, 0]):
+            flat = os.urandom(sum(sizes))
+            sizes_ba = bytearray(b"".join(struct.pack("<I", s) for s in sizes))
+            batched = swiftcrypto.ige256_encrypt_batch(flat, sizes_ba, key, iv)
+            ref, at = bytearray(), 0
+            for s in sizes:
+                if s:
+                    ref += swiftcrypto.ige256_encrypt(flat[at:at + s], key, iv)
+                at += s
+            self.assertEqual(bytes(batched), bytes(ref), f"sizes={sizes}")
+            back = swiftcrypto.ige256_decrypt_batch(bytes(batched), bytearray(sizes_ba), key, iv)
+            self.assertEqual(bytes(back), flat)
+
+    def test_batch_wrong_key_or_iv_size(self):
+        import struct
+        sizes = bytearray(struct.pack("<I", 16))
+        with self.assertRaises(ValueError):
+            swiftcrypto.ige256_encrypt_batch(b"\x00" * 16, sizes, b"\x00" * 31, b"\x00" * 32)
+        with self.assertRaises(ValueError):
+            swiftcrypto.ige256_encrypt_batch(b"\x00" * 16, sizes, b"\x00" * 32, b"\x00" * 31)
+
+    def test_batch_size_mismatch(self):
+        import struct
+        sizes = bytearray(struct.pack("<I", 32))
+        with self.assertRaises(ValueError):
+            swiftcrypto.ige256_encrypt_batch(b"\x00" * 16, sizes, b"\x00" * 32, b"\x00" * 32)

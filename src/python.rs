@@ -2,7 +2,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes};
 
-use crate::{ctr_process, ige256_decrypt_slice, ige256_encrypt_slice, kdf_inner, Wiped};
+use crate::{ctr_process, ige256_decrypt_batch, ige256_decrypt_slice, ige256_encrypt_batch, ige256_encrypt_slice, kdf_inner, Wiped};
 use crate::{pack_plain, pack_seal, packed_len, unpack_header, unpack_open, Error};
 
 thread_local! {
@@ -251,6 +251,94 @@ fn ctr256_decrypt_batch(
     ctr256_encrypt_batch(py, data_flat, sizes, key, ivs, states)
 }
 
+/// Batch IGE encrypt: all messages in one flat buffer with a sizes list (u32 LE per message).
+/// One key expansion for the whole batch; messages are pipelined through parallel AES units.
+#[pyfunction]
+#[pyo3(name = "ige256_encrypt_batch")]
+fn ige256_encrypt_batch_py(
+    _py: Python<'_>,
+    data_flat: &[u8],
+    sizes: &Bound<'_, PyByteArray>,
+    key: &[u8],
+    iv: &[u8],
+) -> PyResult<Vec<u8>> {
+    if key.len() != 32 { return Err(PyValueError::new_err("Key must be 32 bytes")); }
+    if iv.len() != 32 { return Err(PyValueError::new_err("IV must be 32 bytes")); }
+    let n = sizes.len() / 4;
+    if sizes.len() != n * 4 { return Err(PyValueError::new_err("sizes must be 4*n bytes")); }
+
+    let mut szs: Vec<usize> = Vec::with_capacity(n);
+    let mut total = 0usize;
+    unsafe {
+        let sz_bytes = sizes.as_bytes();
+        for i in 0..n {
+            let sz = u32::from_le_bytes([
+                sz_bytes[i * 4],
+                sz_bytes[i * 4 + 1],
+                sz_bytes[i * 4 + 2],
+                sz_bytes[i * 4 + 3],
+            ]) as usize;
+            total = total.checked_add(sz).ok_or_else(|| PyValueError::new_err("total data size overflow"))?;
+            szs.push(sz);
+        }
+    }
+    if total > data_flat.len() {
+        return Err(PyValueError::new_err("data_flat too short for given sizes"));
+    }
+
+    let key: [u8; 32] = key.try_into().unwrap();
+    let iv: [u8; 32] = iv.try_into().unwrap();
+    let mut buf = data_flat.to_vec();
+    let out = _py.detach(move || {
+        ige256_encrypt_batch(&mut buf, &szs, &key, &iv).map_err(py_err)?;
+        Ok::<_, PyErr>(buf)
+    })?;
+    Ok(out)
+}
+
+#[pyfunction]
+#[pyo3(name = "ige256_decrypt_batch")]
+fn ige256_decrypt_batch_py(
+    _py: Python<'_>,
+    data_flat: &[u8],
+    sizes: &Bound<'_, PyByteArray>,
+    key: &[u8],
+    iv: &[u8],
+) -> PyResult<Vec<u8>> {
+    if key.len() != 32 { return Err(PyValueError::new_err("Key must be 32 bytes")); }
+    if iv.len() != 32 { return Err(PyValueError::new_err("IV must be 32 bytes")); }
+    let n = sizes.len() / 4;
+    if sizes.len() != n * 4 { return Err(PyValueError::new_err("sizes must be 4*n bytes")); }
+
+    let mut szs: Vec<usize> = Vec::with_capacity(n);
+    let mut total = 0usize;
+    unsafe {
+        let sz_bytes = sizes.as_bytes();
+        for i in 0..n {
+            let sz = u32::from_le_bytes([
+                sz_bytes[i * 4],
+                sz_bytes[i * 4 + 1],
+                sz_bytes[i * 4 + 2],
+                sz_bytes[i * 4 + 3],
+            ]) as usize;
+            total = total.checked_add(sz).ok_or_else(|| PyValueError::new_err("total data size overflow"))?;
+            szs.push(sz);
+        }
+    }
+    if total > data_flat.len() {
+        return Err(PyValueError::new_err("data_flat too short for given sizes"));
+    }
+
+    let key: [u8; 32] = key.try_into().unwrap();
+    let iv: [u8; 32] = iv.try_into().unwrap();
+    let mut buf = data_flat.to_vec();
+    let out = _py.detach(move || {
+        ige256_decrypt_batch(&mut buf, &szs, &key, &iv).map_err(py_err)?;
+        Ok::<_, PyErr>(buf)
+    })?;
+    Ok(out)
+}
+
 #[pyfunction]
 fn kdf(auth_key: &[u8], msg_key: &[u8], outgoing: bool) -> PyResult<(Vec<u8>, Vec<u8>)> {
     if auth_key.len() != 256 { return Err(PyValueError::new_err("auth_key must be 256 bytes")); }
@@ -318,6 +406,8 @@ fn py_err(e: Error) -> PyErr {
 fn swiftcrypto(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ige256_encrypt, m)?)?;
     m.add_function(wrap_pyfunction!(ige256_decrypt, m)?)?;
+    m.add_function(wrap_pyfunction!(ige256_encrypt_batch_py, m)?)?;
+    m.add_function(wrap_pyfunction!(ige256_decrypt_batch_py, m)?)?;
     m.add_function(wrap_pyfunction!(ctr256_encrypt, m)?)?;
     m.add_function(wrap_pyfunction!(ctr256_decrypt, m)?)?;
     m.add_function(wrap_pyfunction!(ctr256_encrypt_inplace, m)?)?;

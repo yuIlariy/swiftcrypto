@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "swiftcrypto"
-version = "1.0.1"
+version = "1.1.0"
 description = "Fast and Portable Cryptography Extension Library (Rust)"
 readme = "README.md"
 requires-python = ">=3.8"

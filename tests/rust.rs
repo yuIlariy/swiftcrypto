@@ -211,3 +211,37 @@ fn unpack_checks() {
     tampered[30] ^= 1;
     assert_eq!(unpack(&tampered), Err(Error::MsgKeyMismatch));
 }
+
+#[test]
+fn ige_batch_matches_per_message() {
+    let key = range::<32>(1);
+    let iv = range::<32>(33);
+    let sizes: Vec<usize> = vec![16, 32, 16, 48, 16, 0, 1024, 16, 80, 0, 16];
+    let total: usize = sizes.iter().sum();
+    let plain: Vec<u8> = (0..total).map(|i| (i * 13 % 251) as u8).collect();
+
+    let mut batched = plain.clone();
+    swiftcrypto::ige256_encrypt_batch(&mut batched, &sizes, &key, &iv).unwrap();
+
+    let mut one = plain.clone();
+    let mut at = 0;
+    for &s in &sizes {
+        swiftcrypto::ige256_encrypt(&mut one[at..at + s], &key, &iv).unwrap();
+        at += s;
+    }
+    assert_eq!(batched, one);
+
+    let mut back = batched.clone();
+    swiftcrypto::ige256_decrypt_batch(&mut back, &sizes, &key, &iv).unwrap();
+    assert_eq!(back, plain);
+}
+
+#[test]
+fn ige_batch_rejects_bad_input() {
+    let key = range::<32>(0);
+    let iv = range::<32>(32);
+    let mut data = vec![0u8; 48];
+    assert_eq!(swiftcrypto::ige256_encrypt_batch(&mut data, &[17, 31], &key, &iv), Err(Error::NotBlockAligned));
+    assert_eq!(swiftcrypto::ige256_encrypt_batch(&mut data, &[16, 16], &key, &iv), Err(Error::BatchSizeMismatch));
+    swiftcrypto::ige256_encrypt_batch(&mut [], &[], &key, &iv).unwrap();
+}
