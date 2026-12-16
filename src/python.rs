@@ -14,7 +14,7 @@ const SCRATCH_KEEP: usize = 2 * 1024 * 1024;
 
 // Below this size the cost of detaching the GIL outweighs the work itself, so the
 // call runs with the GIL held; above it other Python threads keep making progress.
-const GIL_RELEASE_MIN: usize = 1024;
+const GIL_RELEASE_MIN: usize = 2048;
 
 #[inline(always)]
 fn maybe_detach<T: Send>(py: Python<'_>, len: usize, f: impl FnOnce() -> T + Send) -> T {
