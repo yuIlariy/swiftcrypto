@@ -99,7 +99,7 @@ python -m pytest tests/ -q
 
 ## Credits
 
-SwiftCrypto is derived from [WarpCrypto](https://github.com/rjriajul/WarpCrypto) by Riajul and WarpCrypto contributors, which is originally based on [TgCrypto](https://github.com/delivrance/tgcrypto) by Dan. See [NOTICE](NOTICE).
+SwiftCrypto is derived from [WarpCrypto](https://github.com/rjriajul/WarpCrypto) by Riajul and WarpCrypto contributors, which is originally based on [TgCrypto](https://github.com/pyrogram/tgcrypto) by Dan. See [NOTICE](NOTICE).
 
 ## License
 
